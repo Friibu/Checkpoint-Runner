@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Checkpoint Runner 10 Levels</title>
+<style>
+body { margin:0; background:#000; overflow:hidden; font-family:Arial; }
+canvas { background:#111; display:block; margin:auto; border:2px solid #333; }
+.menuScreen {
+    position:absolute; top:0; left:0; width:100%; height:100%;
+    background:rgba(0,0,0,0.8); color:white;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    z-index:10; text-align:center;
+}
+button {
+    padding:12px 25px; font-size:20px; margin:10px; cursor:pointer;
+}
+</style>
+</head>
+<body>
+
+<div id="mainMenu" class="menuScreen">
+    <h1>🏁 Checkpoint Runner</h1>
+    <button onclick="openSelect()">Play</button>
+</div>
+
+<div id="levelSelect" class="menuScreen" style="display:none;">
+    <h2>Select Level</h2>
+    <div id="levelButtons"></div>
+    <button onclick="backToMenu()">Back</button>
+</div>
+
+<div id="failMenu" class="menuScreen" style="display:none;">
+    <h1 style="color:red;">💀 YOU DIED!</h1>
+    <button onclick="restartLevel()">Retry</button>
+    <button onclick="openSelect()">Level Select</button>
+</div>
+
+<div id="winMenu" class="menuScreen" style="display:none;">
+    <h1 style="color:lime;">🎉 LEVEL COMPLETE!</h1>
+    <h2 id="timeText"></h2>
+    <button onclick="nextLevel()">Next Level</button>
+    <button onclick="openSelect()">Level Select</button>
+</div>
+
+<canvas id="game" width="1000" height="600"></canvas>
+
+<script>
+// ------------------- BASE -------------------
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+let keys={};
+document.addEventListener("keydown", e=>keys[e.key]=true);
+document.addEventListener("keyup", e=>keys[e.key]=false);
+
+let currentLevel=0;
+let running=false;
+let levelStartTime=0;
+
+let player={x:0,y:0,size:20,speed:3,checkpoint:{x:0,y:0}};
+
+// ------------------- COLLISIONS -------------------
+function lineRect(x1,y1,x2,y2, rx,ry,rw,rh){
+    function lineLine(x1,y1,x2,y2, x3,y3,x4,y4){
+        const uA=((x4-x3)*(y1-y3)-(y4-y3)*(x1-x3)) /
+                 ((y4-y3)*(x2-x1)-(x4-x3)*(y2-y1));
+        const uB=((x2-x1)*(y1-y3)-(y2-y1)*(x1-x3)) /
+                 ((y4-y3)*(x2-x1)-(x4-x3)*(y2-y1));
+        return (uA>=0&&uA<=1&&uB>=0&&uB<=1);
+    }
+    return (
+        lineLine(x1,y1,x2,y2, rx,ry, rx+rw,ry)||
+        lineLine(x1,y1,x2,y2, rx+rw,ry, rx+rw,ry+rh)||
+        lineLine(x1,y1,x2,y2, rx+rw,ry+rh, rx,ry+rh)||
+        lineLine(x1,y1,x2,y2, rx,ry+rh, rx,ry)
+    );
+}
+
+function rect(px,py,ps, x,y,w,h){
+    return px<x+w && px+ps>x && py<y+h && py+ps>y;
+}
+
+// ------------------- LEVEL DATA -------------------
+const levels=[
+  // LEVEL 1
+  {bg:"#001020",start:{x:40,y:40},finish:{x:900,y:500,size:40},
+   checkpoints:[{x:200,y:120,size:25,active:true},{x:500,y:260,size:25,active:true}],
+   obstacles:[
+      {type:"red",x:200,y:100,w:60,h:60,dx:2,dy:0},
+      {type:"red",x:350,y:300,w:120,h:40,dx:0,dy:2},
+      {type:"laser",x:600,y:200,len:200,angle:0,rot:0.05}
+   ]
+  },
+  // LEVEL 2
+  {bg:"#002000",start:{x:50,y:50},finish:{x:920,y:480,size:40},
+   checkpoints:[{x:200,y:80,size:25,active:true},{x:400,y:250,size:25,active:true},{x:750,y:150,size:25,active:true}],
+   obstacles:[
+      {type:"red",x:150,y:150,w:60,h:60,dx:1.5,dy:1.5},
+      {type:"laser",x:450,y:250,len:250,angle:0,rot:0.03},
+      {type:"red",x:300,y:380,w:100,h:35,dx:0,dy:2}
+   ]
+  },
+  // LEVEL 3 MAZE
+  {bg:"#201000",start:{x:50,y:50},finish:{x:900,y:450,size:40},
+   checkpoints:[{x:300,y:150,size:25,active:true},{x:600,y:300,size:25,active:true}],
+   obstacles:[
+      {type:"red",x:100,y:100,w:20,h:400,dx:0,dy:0},
+      {type:"red",x:200,y:0,w:20,h:400,dx:0,dy:0},
+      {type:"red",x:400,y:200,w:20,h:400,dx:0,dy:0}
+   ]
+  },
+  // LEVEL 4 LASERS
+  {bg:"#101010",start:{x:40,y:40},finish:{x:950,y:520,size:40},
+   checkpoints:[{x:250,y:100,size:25,active:true},{x:500,y:300,size:25,active:true},{x:800,y:150,size:25,active:true}],
+   obstacles:[
+      {type:"laser",x:200,y:100,len:300,angle:0,rot:0.05},
+      {type:"laser",x:600,y:300,len:350,angle:1,rot:-0.03},
+      {type:"red",x:400,y:400,w:80,h:80,dx:2,dy:2}
+   ]
+  },
+  // LEVEL 5 TELEPORTERS
+  {bg:"#102010",start:{x:50,y:50},finish:{x:900,y:500,size:40},
+   checkpoints:[{x:200,y:150,size:25,active:true},{x:700,y:300,size:25,active:true}],
+   obstacles:[
+      {type:"red",x:300,y:200,w:100,h:50,dx:0,dy:2},
+      {type:"teleporter",x:150,y:400,size:30,id:"A"},
+      {type:"teleporter",x:800,y:50,size:30,id:"A"}
+   ]
+  },
+  // LEVEL 6 CHASERS
+  {bg:"#201020",start:{x:40,y:40},finish:{x:950,y:500,size:40},
+   checkpoints:[{x:200,y:200,size:25,active:true},{x:600,y:300,size:25,active:true}],
+   obstacles:[
+      {type:"enemy",x:500,y:100,w:20,h:20,behavior:"patrol",dx:2,dy:0},
+      {type:"enemy",x:300,y:400,w:20,h:20,behavior:"chase"}
+   ]
+  },
+  // LEVEL 7 SPEED
+  {bg:"#102030",start:{x:50,y:50},finish:{x:950,y:500,size:40},
+   checkpoints:[{x:300,y:200,size:25,active:true},{x:600,y:400,size:25,active:true}],
+   obstacles:[
+      {type:"red",x:200,y:100,w:100,h:20,dx:5,dy:0},
+      {type:"red",x:400,y:300,w:20,h:100,dx:0,dy:5}
+   ]
+  },
+  // LEVEL 8 TIGHT CORRIDOR
+  {bg:"#203010",start:{x:40,y:40},finish:{x:900,y:520,size:40},
+   checkpoints:[{x:200,y:100,size:25,active:true},{x:500,y:250,size:25,active:true},{x:800,y:400,size:25,active:true}],
+   obstacles:[
+      {type:"red",x:100,y:0,w:50,h:500,dx:0,dy:0},
+      {type:"red",x:400,y:100,w:50,h:500,dx:0,dy:0}
+   ]
+  },
+  // LEVEL 9 OPEN DODGING
+  {bg:"#101030",start:{x:50,y:50},finish:{x:950,y:550,size:40},
+   checkpoints:[{x:300,y:100,size:25,active:true},{x:600,y:300,size:25,active:true}],
+   obstacles:[
+    {type:"red",x:200,y:200,w:60,h:60,dx:3,dy:3},
+    {type:"red",x:500,y:400,w:80,h:80,dx:-2,dy:2},
+    {type:"laser",x:400,y:300,len:200,angle:0,rot:0.05}
+   ]
+  },
+  // LEVEL 10 KEY + DOOR
+  {bg:"#303010",start:{x:40,y:40},finish:{x:950,y:550,size:40},
+   checkpoints:[{x:200,y:200,size:25,active:true},{x:600,y:300,size:25,active:true}],
+   obstacles:[
+      {type:"red",x:300,y:100,w:100,h:50,dx:0,dy:0},
+      {type:"key",x:500,y:200,size:25,active:true},
+      {type:"door",x:900,y:500,w:50,h:80,locked:true}
+   ]
+  }
+];
+
+// ------------------- MENUS -------------------
+function hideAll(){
+    document.getElementById("mainMenu").style.display="none";
+    document.getElementById("levelSelect").style.display="none";
+    document.getElementById("failMenu").style.display="none";
+    document.getElementById("winMenu").style.display="none";
+}
+function openSelect(){
+    hideAll(); document.getElementById("levelSelect").style.display="flex";
+    let box=document.getElementById("levelButtons"); box.innerHTML="";
+    for(let i=0;i<levels.length;i++){
+        let b=document.createElement("button"); b.textContent="Level "+(i+1);
+        b.onclick=()=>startLevel(i); box.appendChild(b);
+    }
+}
+function backToMenu(){hideAll();document.getElementById("mainMenu").style.display="flex";}
+function restartLevel(){startLevel(currentLevel);}
+function nextLevel(){let next=currentLevel+1;if(next>=levels.length)next=0;startLevel(next);}
+
+// ------------------- START LEVEL -------------------
+function startLevel(n){
+    hideAll(); running=true; currentLevel=n;
+    let L=levels[n]; canvas.style.background=L.bg;
+    player.x=L.start.x; player.y=L.start.y; player.checkpoint={x:player.x,y:player.y};
+    L.checkpoints.forEach(c=>c.active=true);
+    // reset keys/doors
+    L.obstacles.forEach(o=>{if(o.type=="door")o.locked=true;if(o.type=="key")o.active=true;})
+    levelStartTime=performance.now();
+    requestAnimationFrame(loop);
+}
+
+// ------------------- DIE -------------------
+function die(){running=false;hideAll();document.getElementById("failMenu").style.display="flex";}
+
+// ------------------- LOOP -------------------
+function loop(){
+    if(!running) return;
+    let L=levels[currentLevel];
+
+    // movement
+    if(keys["w"]) player.y-=player.speed;
+    if(keys["s"]) player.y+=player.speed;
+    if(keys["a"]) player.x-=player.speed;
+    if(keys["d"]) player.x+=player.speed;
+
+    // obstacles
+    for(let o of L.obstacles){
+        if(o.type=="red"){
+            o.x+=o.dx; o.y+=o.dy;
+            if(o.x<0||o.x+o.w>canvas.width)o.dx*=-1;
+            if(o.y<0||o.y+o.h>canvas.height)o.dy*=-1;
+            if(rect(player.x,player.y,player.size,o.x,o.y,o.w,o.h)) return die();
+        }
+        if(o.type=="laser"){
+            o.angle+=o.rot;
+            let lx=o.x+Math.cos(o.angle||0)*o.len;
+            let ly=o.y+Math.sin(o.angle||0)*o.len;
+            if(lineRect(o.x,o.y,lx,ly,player.x,player.y,player.size,player.size)) return die();
+        }
+        if(o.type=="enemy"){
+            if(o.behavior=="patrol"){o.x+=o.dx;o.y+=o.dy;if(o.x<0||o.x+o.w>canvas.width)o.dx*=-1;if(o.y<0||o.y+o.h>canvas.height)o.dy*=-1;}
+            if(o.behavior=="chase"){let dx=player.x-o.x; let dy=player.y-o.y; let len=Math.hypot(dx,dy); if(len>0){o.x+=dx/len*2;o.y+=dy/len*2;}}
+            if(rect(player.x,player.y,player.size,o.x,o.y,o.w,o.h)) return die();
+        }
+        if(o.type=="teleporter"){if(rect(player.x,player.y,player.size,o.x,o.y,o.size,o.size)){for(let t of L.obstacles) if(t.type=="teleporter"&&t.id==o.id&&t!==o){player.x=t.x;player.y=t.y;}}}
+        if(o.type=="door"){if(o.locked&&rect(player.x,player.y,player.size,o.x,o.y,o.w,o.h)){player.x=player.checkpoint.x;player.y=player.checkpoint.y;}}
+        if(o.type=="key"){if(o.active&&rect(player.x,player.y,player.size,o.x,o.y,o.size,o.size)){o.active=false;L.obstacles.forEach(d=>{if(d.type=="door")d.locked=false;})}}
+    }
+
+    // checkpoints
+    for(let c of L.checkpoints){if(c.active&&rect(player.x,player.y,player.size,c.x,c.y,c.size,c.size)){c.active=false;player.checkpoint={x:c.x,y:c.y};}}
+
+    // finish: only if all checkpoints collected
+    let allCollected=L.checkpoints.every(c=>!c.active);
+    let f=L.finish;
+    if(allCollected && rect(player.x,player.y,player.size,f.x,f.y,f.size,f.size)){
+        running=false; hideAll();
+        let end=performance.now(); let secs=((end-levelStartTime)/1000).toFixed(2);
+        document.getElementById("timeText").textContent="Completed in "+secs+" seconds!";
+        document.getElementById("winMenu").style.display="flex";
+    }
+
+    // draw
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    // checkpoints
+    ctx.fillStyle="yellow"; for(let c of L.checkpoints) if(c.active) ctx.fillRect(c.x,c.y,c.size,c.size);
+    // finish
+    ctx.fillStyle="lime"; ctx.fillRect(f.x,f.y,f.size,f.size);
+    // obstacles
+    for(let o of L.obstacles){
+        if(o.type=="red"){ctx.fillStyle="red";ctx.fillRect(o.x,o.y,o.w,o.h);}
+        if(o.type=="laser"){ctx.strokeStyle="magenta";ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(o.x,o.y);ctx.lineTo(o.x+Math.cos(o.angle||0)*o.len,o.y+Math.sin(o.angle||0)*o.len);ctx.stroke();}
+        if(o.type=="enemy"){ctx.fillStyle="orange";ctx.fillRect(o.x,o.y,o.w,o.h);}
+        if(o.type=="teleporter"){ctx.fillStyle="purple";ctx.fillRect(o.x,o.y,o.size,o.size);}
+        if(o.type=="key"){if(o.active){ctx.fillStyle="blue";ctx.fillRect(o.x,o.y,o.size,o.size);}}
+        if(o.type=="door"){ctx.fillStyle=o.locked?"brown":"green";ctx.fillRect(o.x,o.y,o.w,o.h);}
+    }
+    // player
+    ctx.fillStyle="cyan"; ctx.fillRect(player.x,player.y,player.size,player.size);
+    requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
